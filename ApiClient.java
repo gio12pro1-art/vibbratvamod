@@ -35,13 +35,13 @@ public final class ApiClient {
                 out.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
             int status = c.getResponseCode();
-            if (status != 200) throw new IOException("Сайт ответил HTTP " + status + " на " + path);
+            if (status != 200) throw new IOException("HTTP " + status + " from " + path);
             try (InputStream in = c.getInputStream()) {
                 String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
                 return JsonParser.parseString(text).getAsJsonObject();
             } catch (RuntimeException e) {
                 // например, вместо JSON пришла HTML-страница защиты или заглушка
-                throw new IOException("Сайт вернул не JSON на " + path);
+                throw new IOException("Not a JSON response from " + path);
             }
         } finally {
             c.disconnect();

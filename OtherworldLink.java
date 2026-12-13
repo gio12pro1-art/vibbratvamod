@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
 import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -84,11 +85,11 @@ public class OtherworldLink {
     @SubscribeEvent
     public void onStarted(ServerStartedEvent event) {
         if (!configured()) {
-            LOG.warn("OtherworldLink: заполните siteUrl и serverKey в config/otherworldlink-common.toml");
+            LOG.warn("OtherworldLink: set siteUrl and serverKey in config/otherworldlink-common.toml");
         }
         if (!event.getServer().usesAuthentication()) {
-            LOG.warn("OtherworldLink: online-mode=false. Любой может зайти под чужим ником "
-                    + "и войти в его аккаунт на сайте. Нужна авторизация игроков.");
+            LOG.warn("OtherworldLink: online-mode=false. Anyone can join with another nickname "
+                    + "and open that player's website account.");
         }
     }
 
@@ -98,6 +99,54 @@ public class OtherworldLink {
             link(context.getSource().getPlayerOrException());
             return 1;
         }));
+        // Команды администратора: в консоли панели пишутся без слэша
+        event.getDispatcher().register(Commands.literal("owlink")
+                .requires(source -> source.hasPermission(3))
+                .then(Commands.literal("status").executes(context -> {
+                    status(context.getSource());
+                    return 1;
+                }))
+                .then(Commands.literal("sync").executes(context -> {
+                    CommandSourceStack source = context.getSource();
+                    if (!configured()) {
+                        source.sendFailure(Component.literal("Not configured: set siteUrl and serverKey"));
+                        return 0;
+                    }
+                    int online = source.getServer().getPlayerList().getPlayers().size();
+                    sendAll(source.getServer());
+                    source.sendSuccess(() -> Component.literal("Sending stats of " + online + " player(s)"), false);
+                    return 1;
+                })));
+    }
+
+    /** Проверка настроек и связи с сайтом: пустая синхронизация ничего не меняет. */
+    private void status(CommandSourceStack source) {
+        MinecraftServer server = source.getServer();
+        source.sendSuccess(() -> Component.literal("online-mode: " + server.usesAuthentication()), false);
+        if (!configured()) {
+            source.sendFailure(Component.literal("Not configured: set siteUrl and serverKey in config/otherworldlink-common.toml"));
+            return;
+        }
+        ApiClient api = client();
+        JsonObject body = new JsonObject();
+        body.add("players", new JsonArray());
+        source.sendSuccess(() -> Component.literal("Checking " + SITE_URL.get() + " ..."), false);
+        executor().execute(() -> {
+            String error = null;
+            try {
+                api.post("/api/mc/sync.php", body);
+            } catch (IOException | RuntimeException e) {
+                error = e.getClass().getSimpleName() + ": " + e.getMessage();
+            }
+            String result = error;
+            server.execute(() -> {
+                if (result == null) {
+                    source.sendSuccess(() -> Component.literal("Site connection: OK"), false);
+                } else {
+                    source.sendFailure(Component.literal("Site connection FAILED. " + result));
+                }
+            });
+        });
     }
 
     private void link(ServerPlayer player) {
@@ -124,7 +173,7 @@ public class OtherworldLink {
                 String code = api.post("/api/mc/code.php", body).get("code").getAsString();
                 reply = codeMessage(code);
             } catch (IOException | RuntimeException e) {
-                LOG.warn("OtherworldLink: не удалось получить код: {}", e.getMessage());
+                LOG.warn("OtherworldLink: could not get a code: {}", e.getMessage());
                 reply = red("Сайт недоступен. Попробуйте позже.");
             }
             Component message = reply;
@@ -185,7 +234,7 @@ public class OtherworldLink {
                 try {
                     api.post("/api/mc/sync.php", body);
                 } catch (IOException | RuntimeException e) {
-                    LOG.warn("OtherworldLink: статистика не отправлена: {}", e.getMessage());
+                    LOG.warn("OtherworldLink: stats were not sent: {}", e.getMessage());
                 }
             });
         }
